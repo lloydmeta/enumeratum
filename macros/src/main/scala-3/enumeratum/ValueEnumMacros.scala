@@ -118,21 +118,6 @@ object ValueEnumMacros {
 
     import q.reflect.*
 
-    val ctx = q match {
-      case quotesImpl: scala.quoted.runtime.impl.QuotesImpl => quotesImpl.ctx
-      case other => report.errorAndAbort(s"[${other}] was not the expected class")
-    }
-
-    val yRetainTrees = ctx.settings.YretainTrees.valueIn(ctx.settingsState)
-
-    if (!yRetainTrees) {
-      report.errorAndAbort("""Option -Yretain-trees must be set in scalacOptions.
-In SBT settings:
-
-  scalacOptions += "-Yretain-trees"
-""")
-    }
-
     val repr = TypeRepr.of[A]
 
     val valueRepr = TypeRepr.of[ValueType]
@@ -147,6 +132,17 @@ In SBT settings:
         .headOption
 
     type IsValue[T <: ValueType] = T
+
+    // Without -Yretain-trees, `Symbol.tree` does not return the definition tree but a `ClassDef`
+    // rebuilt from the symbol signature, whose parents are only types. A typed definition tree
+    // always has at least one parent constructor call (a term), at least `Object()`.
+    // This is checked instead of the setting, which can only be read with compiler internals
+    // (see https://github.com/lloydmeta/enumeratum/issues/477).
+    def hasDefinitionTree(parents: List[Tree]): Boolean =
+      parents.exists {
+        case _: Term => true
+        case _       => false
+      }
 
     object ConstVal {
       @annotation.tailrec
@@ -170,7 +166,7 @@ In SBT settings:
           (for {
             vof <- Expr.summon[ValueOf[h]]
             constValue <- htpr.typeSymbol.tree match {
-              case ClassDef(_, _, parents, _, statements) => {
+              case ClassDef(_, _, parents, _, statements) if hasDefinitionTree(parents) => {
                 def getConstructorTypeAndArguments(
                     constructor: Tree,
                     argumentLists: List[List[Term]] = List.empty
@@ -201,7 +197,14 @@ In SBT settings:
                 fromCtor.orElse(fromBody).flatMap { const => cls.unapply(const.value) }
               }
               case _ =>
-                Option.empty[ValueType]
+                report.errorAndAbort(
+                  s"""Cannot read the value of ${htpr.show}: its definition tree is not available.
+                     |Option -Yretain-trees must be set in scalacOptions.
+                     |In SBT settings:
+                     |
+                     |  scalacOptions += "-Yretain-trees"
+                     |""".stripMargin
+                )
             }
           } yield Tuple3(TypeRepr.of[h], '{ ${ vof }.value: A }, constValue)) match {
             case Some((tpr, instance, value)) =>
