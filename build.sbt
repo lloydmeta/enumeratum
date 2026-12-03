@@ -184,6 +184,9 @@ lazy val coreJVMTests = Project(id = "coreJVMTests", base = file("enumeratum-cor
       sbtVersion,
       BuildInfoKey.action("macrosJVMClassesDir") {
         (macrosJVM / Compile / classDirectory).value
+      },
+      BuildInfoKey.map(coreJVM / Compile / fullClasspath) { case (_, classpath) =>
+        "coreJVMClasspath" -> classpath.map(_.data)
       }
     ),
     buildInfoPackage := "enumeratum"
